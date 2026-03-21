@@ -10,6 +10,7 @@ from .config import RagSettings
 from .ingestion import ingest
 from .chatbot import ChatPaperTutor
 
+# Typer 让我们只用装饰器就能声明命令，初学者可用 `python -m rag_app.app --help` 查看提示。
 app = typer.Typer(help="Educational paper reading assistant built with LangChain + Milvus")
 
 

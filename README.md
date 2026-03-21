@@ -29,17 +29,18 @@ requirements.txt
 ### `rag_app/config.py`
 - **入口配置**：`load_dotenv()` 自动加载 `.env`；`RagSettings.from_env()` 把向量模型、LLM、切分粒度、Top-K、Milvus 连接等放进 dataclass，便于在其余模块复用。
 - **Milvus 参数**：`MilvusSettings.connection_args()` 兼容两种配置方式——Zilliz Cloud（`uri`+`token`）或自建集群（`host`/`port`/`user`/`password`）；必要的 `db_name`、`collection` 也在这里统一设置。
-- **必填校验**：`ensure_env()` 会在缺少关键 Key (OPENAI/DASHSCOPE) 时抛出异常，防止运行过程中才发现鉴权失败。
+ - **必填校验**：`ensure_env()` 会在缺少关键 Key（此处为 `DASHSCOPE_API_KEY`）时抛出异常，防止运行过程中才发现鉴权失败。
 
 ### `rag_app/milvus_store.py`
 - **封装 VectorStore**：`get_vector_store()` 根据传入的 embedding 函数和配置创建 `langchain_milvus.Milvus` 对象；统一使用 `text` 字段保存 chunk 正文。
 - **默认索引策略**：演示用 `IVF_FLAT + COSINE`，`nlist=128`；`DEFAULT_SEARCH_PARAMS` 设为 `nprobe=16`，便于课堂上讨论召回/精度的平衡。
 - **Schema 预热**：`ensure_collection_schema()` 通过一次空检索触发 collection 初始化，适合第一次教学时验证连接是否正常。
+- **向量维度**：集合会以首次写入的向量长度（由 `EMBEDDING_DIM` 或模型默认值决定）自动建表；若要同时实验 768 与 1024，可设置不同 `MILVUS_COLLECTION` 名称分别写入。
 
 ### `rag_app/ingestion.py`
 - **PDF 加载**：`load_documents()` 调用 `PyPDFLoader` 并补全 `source` metadata；若 Loader 自带页码，也会自动写入 metadata，后续回答中可引用。
 - **文本切分**：`split_documents()` 采用 `RecursiveCharacterTextSplitter`，优先按段落/换行切，再退化为空格；`chunk_size`、`chunk_overlap` 均可在 `.env` 中调节，以便比较不同切分设置对检索的影响。
-- **写入向量库**：`ingest()` 会先校验是否加载到任何文档，然后用 `OpenAIEmbeddings(model='text-embedding-v4')` 生成向量，最后调用 Milvus 的 `add_documents()`。函数返回实际入库的 chunk 数，方便在课堂上给出“建库规模”概念。
+- **写入向量库**：`ingest()` 会先校验是否加载到任何文档，然后用 `DashScopeEmbeddings(model='text-embedding-v4')` 生成向量（可通过 `EMBEDDING_DIM` 切换到 768 等维度），最后调用 Milvus 的 `add_documents()`。函数返回实际入库的 chunk 数，方便在课堂上给出“建库规模”概念。
 
 ### `rag_app/prompts.py`
 - **系统提示**：`EDUCATOR_SYSTEM_PROMPT` 明确角色是“耐心的研究导师”，强调与前沿工作建立联系并回溯来源。
@@ -61,6 +62,43 @@ requirements.txt
 ### `rag_app/__init__.py`
 - **聚合导出**：暴露 `RagSettings` 与 `ChatPaperTutor`，后续若要写成 Streamlit/Gradio 前端，只需 `from rag_app import ChatPaperTutor` 即可复用整套逻辑。
 
+## 架构图
+
+```mermaid
+graph TD
+    CLI["Typer CLI\n(app.py)"] -->|读取 .env| CFG["Config Loader\n(config.py)"]
+    CLI -->|ingest 命令| ING["Ingestion Pipeline\n(ingestion.py)"]
+    ING -->|PyPDFLoader| DOC["LangChain Documents"]
+    DOC -->|Recursive Splitter| CHK["Chunks"]
+    CHK -->|text-embedding-v4| EMB["DashScopeEmbeddings"]
+    EMB -->|向量写入| MIL["Milvus Vector Store\n(milvus_store.py)"]
+    CLI -->|chat 命令| BOT["ChatPaperTutor\n(chatbot.py)"]
+    BOT -->|Retriever| MIL
+    BOT -->|Prompt+LLM| LLM["ChatTongyi\n(qwen-max)"]
+    LLM -->|教学式回答| USER["Learner"]
+    BOT -->|Prompt 模板| PRM["prompts.py"]
+```
+
+## 调用链（聊天流程）
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant CLI as Typer CLI
+    participant BOT as ChatPaperTutor
+    participant RET as Milvus Retriever
+    participant LLM as ChatTongyi
+
+    U->>CLI: 输入问题
+    CLI->>BOT: tutor.ask(question)
+    BOT->>RET: get_relevant_documents(question)
+    RET-->>BOT: 最相近的 k 个 chunks
+    BOT->>LLM: system+human prompt（含上下文）
+    LLM-->>BOT: 教学式回答
+    BOT-->>CLI: 返回文本
+    CLI-->>U: 在终端展示总结/讲解/练习
+```
+
 ## 安装与环境
 
 1. 创建虚拟环境并安装依赖：
@@ -70,9 +108,10 @@ requirements.txt
    pip install -r requirements.txt
    ```
 2. 复制/修改 `.env`，填入：
-   - `OPENAI_API_KEY`：用于 `text-embedding-v4`；如使用与通义兼容的网关，请同步设置 `BASE_URL`。
-   - `DASHSCOPE_API_KEY`：通义千问 DashScope Token。
+   - `DASHSCOPE_API_KEY`：通义千问 DashScope Token（同时用于 ChatTongyi 和 DashScopeEmbeddings）。
+   - `BASE_URL`：ChatTongyi OpenAI-Compatible Endpoint（如不使用兼容模式可留空）。
    - `TONGYI_MODEL`、`TONGYI_TEMPERATURE`（可选）。
+   - `EMBEDDING_MODEL` & `EMBEDDING_DIM`（可选）：`text-embedding-v4` 默认 1024 维，如需 768 只需 `EMBEDDING_DIM=768` （DashScope 官方已开放多维度）。
    - `MILVUS_URI` + `MILVUS_TOKEN`（Zilliz Cloud 推荐）或 `MILVUS_HOST`/`PORT`/`USER`/`PASSWORD`/`DB`/`COLLECTION`。
 
 ## 数据入库
