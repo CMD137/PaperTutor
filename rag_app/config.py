@@ -1,4 +1,4 @@
-﻿"""Configuration helpers for the LangChain RAG tutor."""
+"""Configuration helpers for the LangChain RAG tutor."""
 from __future__ import annotations
 
 import os

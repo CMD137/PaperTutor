@@ -1,7 +1,8 @@
-﻿"""Helpers to connect to Milvus/Zilliz."""
+"""Helpers to connect to Milvus/Zilliz."""
 from __future__ import annotations
 
 from langchain_milvus import Milvus
+from pymilvus import connections, utility
 
 from .config import RagSettings
 
@@ -15,7 +16,7 @@ from .config import RagSettings
 # - nlist: 倒排桶数量；增大后召回更快但需要更多内存。
 DEFAULT_INDEX_PARAMS = {
     "metric_type": "COSINE",
-    "index_type": "IVF_FLAT",
+    "index_type": "AUTOINDEX",
     "params": {"nlist": 128},
 }
 
@@ -37,11 +38,23 @@ def get_vector_store(embedding, settings: RagSettings) -> Milvus:
     4. enable_dynamic_field=True 允许同期保存 metadata（source、page 等）。
     5. drop_old=False 避免重复运行 ingest 时覆盖旧的集合，便于课堂保留历史数据。
     """
+    
+    # 显式创建连接
+    alias = "default"
+    connections.connect(
+        alias=alias,
+        uri=settings.milvus.uri,  # 从配置读取
+        token=settings.milvus.token,  # 从配置读取
+        secure=True,  # Zilliz 必加
+        timeout=30
+    )
+    
+    print(f"已连接到 Milvus: {settings.milvus.uri}")
 
-    return Milvus(
+    store = Milvus(
         embedding_function=embedding,
         collection_name=settings.milvus.collection,
-        connection_args=settings.milvus.connection_args,
+        connection_args={"alias": alias},  # 只传别名！
         text_field="text",
         index_params=DEFAULT_INDEX_PARAMS,
         search_params=DEFAULT_SEARCH_PARAMS,
@@ -49,6 +62,9 @@ def get_vector_store(embedding, settings: RagSettings) -> Milvus:
         enable_dynamic_field=True,
         drop_old=False,
     )
+
+    print("向量存储创建成功")
+    return store
 
 
 def ensure_collection_schema(store: Milvus) -> None:
@@ -61,5 +77,7 @@ def ensure_collection_schema(store: Milvus) -> None:
 
     try:
         _ = store.similarity_search("schema health check", k=1)
-    except Exception:
-        pass
+        print("集合健康检查通过")
+    except Exception as e:
+        print(f"集合健康检查失败: {str(e)}")
+        raise
