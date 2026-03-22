@@ -1,4 +1,17 @@
-"""Configuration helpers for the LangChain RAG tutor."""
+"""Configuration helpers for the LangChain RAG tutor.
+
+这个模块集中管理整个 RAG 项目的运行参数。
+
+学习时可以重点关注两件事：
+1. 为什么要把环境变量收拢成 dataclass。
+2. 为什么 embedding 维度也必须成为显式配置。
+
+RAG 项目里常见的参数包括：
+- LLM 参数：模型名、温度、API Key、Base URL
+- Embedding 参数：模型名、向量维度
+- Chunk 参数：切分大小、重叠长度
+- Milvus 参数：连接方式、database、collection、partition
+"""
 from __future__ import annotations
 
 import os
@@ -7,20 +20,18 @@ from typing import Optional
 
 from dotenv import load_dotenv
 
-# 统一在模块导入时加载 .env，CLI 与脚本无需重复调用 load_dotenv。
+# 在导入模块时自动加载 `.env`，这样 CLI 和脚本调用都能共享同一份配置。
 load_dotenv()
 
 
 @dataclass
 class MilvusSettings:
-    """All knobs required to让 Milvus 正常工作。
+    """Milvus / Zilliz 连接配置。
 
-    - 对 Zilliz Cloud：只需 `MILVUS_URI` (https://xxx.api.xxx.zillizcloud.com) +
-      `MILVUS_TOKEN`（访问密钥）。
-    - 对自建 Milvus：提供 `MILVUS_HOST`、`MILVUS_PORT`、可选 `MILVUS_USER`/`MILVUS_PASSWORD`。
-    - `MILVUS_DB`：逻辑 database（2.4+）；`MILVUS_COLLECTION`：本章知识点所在集合名。
-    - `MILVUS_PARTITION`：可选，用于在课程中演示“将论文按章节/来源划分”。
+    `collection` 可以理解成向量数据库里最核心的一张“表”。
+    这张表里既保存向量，也保存文本和 metadata。
     """
+
     uri: Optional[str]
     host: Optional[str]
     port: Optional[str]
@@ -33,17 +44,17 @@ class MilvusSettings:
 
     @property
     def connection_args(self) -> dict:
-        """Return the connection arguments expected by langchain_milvus."""
-        # LangChain 的 Milvus 封装优先支持 URI 模式（Zilliz Cloud 默认提供）。
-        # 使用 URI 时，LangChain 会自动解析出 gRPC/HTTP 入口并处理 TLS。
+        """保留一个通用连接参数表达，方便后续接回其他封装层。
+
+        当前项目主要走原生 `pymilvus`，但这个属性能帮助你理解：
+        不管是否通过 LangChain，本质都需要同样的连接信息。
+        """
         if self.uri:
             args: dict[str, str] = {"uri": self.uri}
             if self.token:
                 args["token"] = self.token
             return args
 
-        # 否则退化为传统 host/port/user/password 组合，方便连接自建 Milvus。
-        # 注意：如果想使用 TLS，需要在外层自行配置 milvus-sdk。
         args = {}
         if self.host:
             args["host"] = self.host
@@ -60,12 +71,19 @@ class MilvusSettings:
 
 @dataclass
 class RagSettings:
+    """项目统一配置对象。
+
+    把所有运行参数收成一个对象的好处是：
+    - 业务函数签名更简洁，不需要传一长串参数
+    - 不同模块共享同一份配置语义，排查问题更容易
+    """
+
     tongyi_model: str
     tongyi_temperature: float
     base_url: Optional[str]
     tongyi_api_key: str
-    embedding_model: str  # e.g. text-embedding-v4
-    embedding_dimensions: Optional[int]  # 可选：当模型支持多维度输出时设定（如 768/1024）
+    embedding_model: str
+    embedding_dimensions: Optional[int]
     chunk_size: int
     chunk_overlap: int
     k: int
@@ -73,15 +91,23 @@ class RagSettings:
 
     @classmethod
     def from_env(cls) -> "RagSettings":
-        """Factory that converts纯文本环境变量 -> 受类型检查保护的 dataclass."""
+        """从环境变量构造完整配置。
+
+        embedding 维度在向量库里不是“可有可无”的小细节，而是 schema 的一部分。
+        collection 一旦按某个维度建好，后续向量长度就必须保持一致。
+        """
+        embedding_model = os.getenv("EMBEDDING_MODEL", "text-embedding-v4")
+        raw_dim = os.getenv("EMBEDDING_DIM")
         return cls(
             tongyi_model=os.getenv("TONGYI_MODEL", "qwen-max"),
             tongyi_temperature=float(os.getenv("TONGYI_TEMPERATURE", 0.2)),
             base_url=os.getenv("BASE_URL"),
             tongyi_api_key=ensure_env("DASHSCOPE_API_KEY"),
-            embedding_model=os.getenv("EMBEDDING_MODEL", "text-embedding-v4"),
+            embedding_model=embedding_model,
             embedding_dimensions=(
-                int(dim) if (dim := os.getenv("EMBEDDING_DIM")) else None
+                int(raw_dim)
+                if raw_dim
+                else 1024 if embedding_model == "text-embedding-v4" else None
             ),
             chunk_size=int(os.getenv("CHUNK_SIZE", 900)),
             chunk_overlap=int(os.getenv("CHUNK_OVERLAP", 150)),
@@ -101,7 +127,10 @@ class RagSettings:
 
 
 def ensure_env(var_name: str) -> str:
-    """Raise a readable error when a必填凭证缺失."""
+    """读取必填环境变量，并在缺失时尽早失败。
+
+    这样报错会更接近根因，而不是等到真正发请求时才收到鉴权错误。
+    """
     value = os.getenv(var_name)
     if not value:
         raise RuntimeError(

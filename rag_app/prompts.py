@@ -1,5 +1,18 @@
-"""Prompt templates for the teaching-oriented assistant."""
+"""Prompt templates for the teaching-oriented assistant.
 
+这个模块对应 RAG 里的“提示词层”。
+
+它的职责不是提供事实知识，而是规定模型“如何使用检索到的事实”：
+- 什么能说，什么不能说
+- 回答应该按什么结构组织
+- 当证据不足时要怎样表现不确定性
+
+这也是 LangChain 学习中一个很重要的点：
+LangChain 负责把组件串起来，但 prompt 仍然决定了 LLM 的行为边界。
+"""
+
+# `EDUCATOR_SYSTEM_PROMPT` 负责定义模型的长期角色与回答边界。
+# 它像“系统宪法”，不应该混入某个具体问题的细节。
 EDUCATOR_SYSTEM_PROMPT = """
 你是一名面向初学者和工程实践者的论文助教。
 
@@ -24,6 +37,10 @@ EDUCATOR_SYSTEM_PROMPT = """
 """.strip()
 
 
+# `ANSWER_TEMPLATE` 是每次具体提问时都会注入的“任务模板”。
+# 它会和 system prompt 叠加：
+# - system prompt 管长期规则
+# - answer template 管本次输入输出格式
 ANSWER_TEMPLATE = """
 请基于下面提供的论文上下文回答用户问题。
 
