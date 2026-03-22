@@ -18,10 +18,16 @@ from .prompts import ANSWER_TEMPLATE, EDUCATOR_SYSTEM_PROMPT
 
 def _format_docs(docs):
     """Pretty-print retrieved documents so answers can cite sources."""
-    return "\n\n".join(
-        f"[source: {doc.metadata.get('source', 'unknown')} p{doc.metadata.get('page', '?')}]\n{doc.page_content}"
-        for doc in docs
-    )
+    formatted_docs = []
+    for idx, doc in enumerate(docs, start=1):
+        page = doc.metadata.get("page", "?")
+        if isinstance(page, int) and page >= 0:
+            page = page + 1
+        formatted_docs.append(
+            f"[证据{idx}] [source: {doc.metadata.get('source', 'unknown')} p{page}]\n"
+            f"{doc.page_content}"
+        )
+    return "\n\n".join(formatted_docs)
 
 
 @dataclass
