@@ -1,22 +1,23 @@
-﻿"""Interactive teaching-oriented QA chain."""
+"""Interactive teaching-oriented QA chain."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import List
 
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnableLambda, RunnableMap
 from langchain_community.chat_models import ChatTongyi
+from langchain_core.documents import Document
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda, RunnableMap
 
 from .config import RagSettings
-from langchain_community.embeddings import DashScopeEmbeddings
+from .dashscope_embeddings import ConfigurableDashScopeEmbeddings
 from .milvus_store import get_vector_store
-from .prompts import EDUCATOR_SYSTEM_PROMPT, GUIDELINE_BLOCK
+from .prompts import ANSWER_TEMPLATE, EDUCATOR_SYSTEM_PROMPT
 
 
 def _format_docs(docs):
-    """Pretty-print retrieved documents so回答能引用来源."""
+    """Pretty-print retrieved documents so answers can cite sources."""
     return "\n\n".join(
         f"[source: {doc.metadata.get('source', 'unknown')} p{doc.metadata.get('page', '?')}]\n{doc.page_content}"
         for doc in docs
@@ -28,15 +29,38 @@ class ChatPaperTutor:
     settings: RagSettings
     history: List = field(default_factory=list)
 
+    def _native_search(self, question: str):
+        query_vector = self.vector_store._embedding_function.embed_query(question)
+        results = self.vector_store.search(
+            data=[query_vector],
+            anns_field="vector",
+            param={"metric_type": "COSINE", "params": {}},
+            limit=self.settings.k,
+            output_fields=["text", "source", "page"],
+        )
+
+        documents = []
+        for result in results[0]:
+            entity = result.entity
+            documents.append(
+                Document(
+                    page_content=entity.get("text"),
+                    metadata={
+                        "source": entity.get("source", "unknown"),
+                        "page": entity.get("page", "?"),
+                    },
+                )
+            )
+        return documents
+
     def __post_init__(self) -> None:
-        """Wire up Embeddings -> Vector store -> Retriever -> LLM -> Prompt chain."""
-        embeddings = DashScopeEmbeddings(
+        embeddings = ConfigurableDashScopeEmbeddings(
             model=self.settings.embedding_model,
             dashscope_api_key=self.settings.tongyi_api_key,
             dimensions=self.settings.embedding_dimensions,
         )
         self.vector_store = get_vector_store(embeddings, self.settings)
-        self.retriever = self.vector_store.as_retriever(search_kwargs={"k": self.settings.k})
+        self.vector_store.load()
         self.llm = ChatTongyi(
             model=self.settings.tongyi_model,
             api_key=self.settings.tongyi_api_key,
@@ -45,19 +69,16 @@ class ChatPaperTutor:
         )
         self.prompt = ChatPromptTemplate.from_messages(
             [
-                ("system", EDUCATOR_SYSTEM_PROMPT + "\n" + GUIDELINE_BLOCK),
-                ("human", "{question}\n\nContext:\n{context}"),
+                ("system", EDUCATOR_SYSTEM_PROMPT),
+                ("human", ANSWER_TEMPLATE),
             ]
         )
-        # RunnableMap 让“检索上下文 + 人类问题”并行准备，再喂给同一个 prompt。
         self.chain = (
             RunnableMap(
                 {
                     "question": lambda x: x["question"],
                     "context": RunnableLambda(
-                        lambda x: _format_docs(
-                            self.retriever.get_relevant_documents(x["question"])
-                        )
+                        lambda x: _format_docs(self._native_search(x["question"]))
                     ),
                 }
             )
@@ -68,13 +89,12 @@ class ChatPaperTutor:
 
     def ask(self, question: str) -> str:
         response = self.chain.invoke({"question": question})
-        # history 保存问答记录，便于后续展示或扩展为 message history。
         self.history.append((question, response))
         return response
 
     def pretty_history(self) -> str:
         lines = []
-        for idx, (q, a) in enumerate(self.history, start=1):
-            lines.append(f"Q{idx}: {q}")
-            lines.append(f"A{idx}: {a}\n")
+        for idx, (question, answer) in enumerate(self.history, start=1):
+            lines.append(f"Q{idx}: {question}")
+            lines.append(f"A{idx}: {answer}\n")
         return "\n".join(lines)
