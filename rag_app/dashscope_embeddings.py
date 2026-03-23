@@ -48,7 +48,10 @@ class ConfigurableDashScopeEmbeddings(_DashScopeEmbeddings):
         # 显式带上 `text_type` 会让意图更清晰。
         kwargs = {"text_type": text_type, "model": self.model}
         if self.dimensions is not None:
-            kwargs["dimensions"] = self.dimensions
+            # DashScope SDK 原生接口使用 `dimension`，不是 OpenAI 兼容接口里的
+            # `dimensions`。这里走的是 `dashscope.TextEmbedding.call(...)` 路径，
+            # 所以必须传单数参数名，否则会被静默忽略并回退到模型默认维度。
+            kwargs["dimension"] = self.dimensions
         return kwargs
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
