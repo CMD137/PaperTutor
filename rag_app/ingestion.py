@@ -58,9 +58,21 @@ def ingest(paths: List[str], settings: RagSettings) -> int:
         dashscope_api_key=settings.tongyi_api_key,
         dimensions=settings.embedding_dimensions,
     )
+    print(
+        "Embedding config:",
+        {
+            "model": settings.embedding_model,
+            "configured_dim": settings.embedding_dimensions,
+            "embedding_object_dim": getattr(embeddings, "dimensions", None),
+        },
+    )
 
     vector_store = get_vector_store(embeddings, settings)
     ensure_collection_schema(vector_store)
+
+    if chunks:
+        probe_vector = embeddings.embed_documents([chunks[0].page_content])[0]
+        print(f"Probe document embedding dimension: {len(probe_vector)}")
 
     print("Adding chunk documents through langchain-milvus...")
     vector_store.add_documents(chunks)
