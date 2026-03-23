@@ -1,141 +1,114 @@
 # Milvus 基础速读
 
-这份文档只讲本项目真正需要的 Milvus 前置知识。
+本文只覆盖本项目需要的 Milvus 基础知识，重点是：
 
-目标是让你在阅读当前项目代码时，先知道：
-
-- Milvus 在 RAG 里负责什么
-- `langchain_milvus` 把 Milvus 包装成了什么
-- 本项目需要理解哪些核心概念和 API
-
-不展开与当前项目关系不大的内容。
+- Milvus 在 RAG 中的角色
+- `langchain_milvus` 提供的主要抽象
+- 需要理解的核心概念、API 和参数
 
 ---
 
-## 1. Milvus 在这个项目里做什么
+## 1. Milvus 的角色
 
 Milvus 是向量数据库。
 
-在本项目中，它负责两件事：
+在 RAG 中，它负责两件事：
 
 1. 存储文档 chunk 的向量
-2. 根据用户问题的向量，搜索最相近的 chunk
+2. 根据问题向量检索最相近的 chunk
 
-也就是说，Milvus 不负责生成回答，它只负责：
-
-> 存向量、找相似向量
-
----
-
-## 2. Milvus 在 RAG 里的最小角色
-
-一个最小 RAG 检索链可以写成：
+最小链路可以写成：
 
 ```text
 文档 -> 切块 -> embedding -> 存入 Milvus
 问题 -> embedding -> 在 Milvus 检索 -> 返回相关 chunk
 ```
 
-然后这些 chunk 再交给 LLM 回答。
+Milvus 不负责生成回答，它只负责：
 
-所以：
-
-- LLM 负责回答
-- Milvus 负责找资料
+> 存向量、找相似向量
 
 ---
 
-## 3. 只需要先掌握的几个概念
+## 2. 核心概念
 
-### 3.1 Collection
+### 2.1 Collection
 
-`Collection` 可以理解成 Milvus 里的一张向量表。
+`Collection` 可以理解成 Milvus 中的一张向量表。
 
-本项目里，一条记录通常对应一个 chunk，记录中不仅有向量，还会带着文本和 metadata。
+一条记录通常对应一个 chunk，记录中除了向量，还会包含文本和 metadata。
 
-### 3.2 Vector
+### 2.2 Vector
 
 向量是 embedding 模型把文本转换后的结果。
 
 Milvus 不理解原始自然语言，但可以比较向量之间的相似度。
 
-### 3.3 Dimension
+### 2.3 Dimension
 
-维度就是向量长度，比如：
+维度就是向量长度，例如：
 
 - `768`
 - `1024`
 
-这是最重要的约束之一：
+同一个 collection 的向量维度必须一致。
 
-> 同一个 collection 的向量维度必须一致。
+### 2.4 Search
 
-### 3.4 Search
+`Search` 表示给定一个 query 向量，返回最相近的若干条记录。
 
-搜索时，Milvus 接收一个 query 向量，然后返回最相近的若干条记录。
+### 2.5 Top-K
 
-这就是语义检索的核心。
+`top-k` 表示返回前多少条最相关结果。
 
-### 3.5 Top-K
+在 LangChain 中通常对应：
 
-`top-k` 就是返回前多少条最相关结果。
-
-在本项目里，它通常对应：
-
-- `TOP_K`
 - `search_kwargs={"k": ...}`
 
 ---
 
-## 4. 为什么当前项目主要看 `langchain_milvus`
+## 3. `langchain_milvus` 的位置
 
-当前主线分支使用的是：
+`langchain_milvus` 是 LangChain 对 Milvus 的封装层。
 
-`langchain_milvus`
-
-它的作用不是替代 Milvus，而是把 Milvus 封装成 LangChain 风格的接口。
-
-你可以把关系理解成：
+关系可以理解成：
 
 ```text
 Milvus 数据库
     ↑
 langchain_milvus
     ↑
-本项目中的 VectorStore / Retriever
+VectorStore / Retriever
 ```
 
-也就是说，本项目学习的重点不是原生 SDK 全套 API，而是：
-
-> Milvus 被接入 LangChain 之后，项目代码是怎么组织的。
+它的作用不是替代 Milvus，而是把 Milvus 接成 LangChain 可直接使用的接口。
 
 ---
 
-## 5. 当前项目里最重要的 `langchain_milvus` API
+## 4. `langchain_milvus` 主要 API
 
-### 5.1 `Milvus(...)`
+### 4.1 `Milvus(...)`
 
-这是 LangChain 封装后的向量库对象。
+这是向量库对象本身。
 
-在项目里大致对应：
+典型写法：
 
 ```python
 vector_store = Milvus(
     embedding_function=embedding,
     collection_name=...,
     connection_args=...,
-    ...
 )
 ```
 
-它的作用是：
+作用：
 
 - 连接 Milvus
 - 绑定 embedding
 - 关联指定 collection
 - 提供 LangChain 风格的写入与检索接口
 
-### 5.2 `add_documents(...)`
+### 4.2 `add_documents(...)`
 
 用于写入 `Document` 列表：
 
@@ -143,122 +116,105 @@ vector_store = Milvus(
 vector_store.add_documents(chunks)
 ```
 
-它背后会做这些事：
+背后会完成：
 
-- 提取 `Document.page_content`
-- 提取 `Document.metadata`
-- 调用 embedding 生成向量
-- 把文本、metadata、向量写入 Milvus
+- 提取文本
+- 提取 metadata
+- 生成向量
+- 写入 Milvus
 
-这就是当前项目建库阶段最关键的一步。
+### 4.3 `similarity_search(...)`
 
-### 5.3 `similarity_search(...)`
+按文本问题直接做相似度检索。
 
-用于直接按文本问题做相似度搜索。
-
-它会在内部：
+它内部会：
 
 - 先把问题做 embedding
-- 再去 Milvus 搜索
-- 再把结果转回 LangChain `Document`
+- 再搜索 Milvus
+- 最后把结果转回 `Document`
 
-### 5.4 `as_retriever(...)`
+### 4.4 `as_retriever(...)`
 
-这是本项目问答阶段最关键的接口：
-
-```python
-self.retriever = self.vector_store.as_retriever(
-    search_kwargs={"k": self.settings.k}
-)
-```
-
-它会把 vector store 包装成一个标准 LangChain `Retriever`。
-
-这样后面你就可以统一写：
+把 vector store 包装成 LangChain `Retriever`：
 
 ```python
-documents = self.retriever.invoke(question)
+retriever = vector_store.as_retriever(search_kwargs={"k": 4})
 ```
 
-这一步非常重要，因为它把“向量数据库检索”转换成了“LangChain 检索组件”。
+这是 LangChain RAG 代码里最常见的一步。
 
-### 5.5 `Retriever.invoke(...)`
+### 4.5 `Retriever.invoke(...)`
 
-这表示：
+执行检索：
 
-- 输入：用户问题
-- 输出：相关 `Document` 列表
+```python
+documents = retriever.invoke(question)
+```
 
-也就是说，从这一步开始，上层代码不再关心 Milvus 的底层搜索返回结构，而只关心“我拿到了哪些文档片段”。
+输入是问题，输出是相关 `Document` 列表。
 
 ---
 
-## 6. 本项目里你真正需要盯住的参数
+## 5. 关键参数
 
-### 6.1 `collection_name`
+### 5.1 `collection_name`
 
-决定你操作的是哪张 collection。
+决定操作的是哪张 collection。
 
-### 6.2 `embedding_function`
+### 5.2 `embedding_function`
 
-决定文本如何变成向量。
+决定文本如何转换成向量。
 
-### 6.3 `EMBEDDING_DIM`
+### 5.3 `EMBEDDING_DIM`
 
-决定你期望的向量维度。
+决定期望的向量维度。
 
-必须和实际 embedding 输出一致。
+必须和 embedding 实际输出一致。
 
-### 6.4 `search_kwargs={"k": ...}`
+### 5.4 `search_kwargs={"k": ...}`
 
-决定每次检索取多少条结果。
+决定每次检索返回多少条结果。
 
-### 6.5 `metric_type`
+### 5.5 `metric_type`
 
 相似度度量方式。
 
-本项目常用：
+文本 embedding 场景常用：
 
 - `COSINE`
 
 ---
 
-## 7. 当前项目里最容易踩的 Milvus 相关问题
+## 6. 常见问题
 
-### 7.1 向量维度不一致
+### 6.1 向量维度不一致
 
-如果 embedding 实际输出维度和 collection schema 不一致，就会出错，或者建出错误的 collection。
+如果：
 
-所以维度必须同时在三个地方对得上：
+- 配置维度
+- embedding 实际输出维度
+- collection schema 维度
 
-- 配置
-- embedding 实际输出
-- collection schema
+三者不一致，就会出错，或者建出错误的 collection。
 
-### 7.2 collection 复用
+### 6.2 collection 复用
 
-如果你复用了旧 collection，但配置已经变了，就容易出现冲突。
+如果复用旧 collection，但配置已经变化，容易出现冲突。
 
-因此测试不同维度或不同实验时，通常更安全的做法是：
+测试不同维度或不同实验时，更安全的方式是使用新的 collection 名称。
 
-- 使用新的 collection 名称
-
-### 7.3 高层封装带来的黑盒感
+### 6.3 高层封装的黑盒感
 
 `langchain_milvus` 让代码更短，但也意味着：
 
 - 底层细节被包起来了
-- 出错时不如原生写法直观
-
-所以学习时要知道：
+- 出错时不如原生方式直观
 
 它简化的是接入方式，不是底层原理。
 
 ---
 
-## 8. 最小心智模型
-
-对本项目来说，记住下面这几句就够了：
+## 7. 最小心智模型
 
 ```text
 Milvus = 存 chunk 向量 + 找相似 chunk
@@ -269,9 +225,9 @@ RAG = 先检索，再生成
 
 ---
 
-## 9. 阅读建议
+## 8. 建议阅读顺序
 
-读完这份文档后，建议直接看这两个文件：
+读完本文后，建议直接阅读：
 
 1. `rag_app/milvus_store.py`
 2. `rag_app/chatbot.py`
@@ -280,6 +236,6 @@ RAG = 先检索，再生成
 
 - Milvus 的角色
 - `langchain_milvus` 的包装层
-- Retriever 的实际使用方式
+- Retriever 的使用方式
 
 对应起来。
