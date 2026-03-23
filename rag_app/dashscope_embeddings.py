@@ -24,6 +24,25 @@ class ConfigurableDashScopeEmbeddings(_DashScopeEmbeddings):
     max_batch_size: int = 10
     dimensions: Optional[int] = None
 
+    def _validate_vector_dimensions(self, vectors: List[List[float]]) -> None:
+        """在配置了目标维度时，校验 DashScope 实际返回的向量长度。
+
+        这里选择尽早失败，而不是默默继续：
+        如果配置写的是 768，但接口实际返回 1024，再继续下去只会把错误维度
+        的 collection 建出来，后面更难排查。
+        """
+        if self.dimensions is None or not vectors:
+            return
+        actual_dim = len(vectors[0])
+        if actual_dim != self.dimensions:
+            raise RuntimeError(
+                "DashScope embedding dimension mismatch: "
+                f"configured dimensions={self.dimensions}, "
+                f"but API returned actual_dim={actual_dim}. "
+                "This usually means the current DashScope SDK/API path does not "
+                "support the requested dimensions override."
+            )
+
     def _common_kwargs(self, text_type: str) -> dict:
         # `document` 和 `query` 在某些 embedding 服务中是不同场景，
         # 显式带上 `text_type` 会让意图更清晰。
@@ -47,6 +66,7 @@ class ConfigurableDashScopeEmbeddings(_DashScopeEmbeddings):
                 **self._common_kwargs("document"),
             )
             vectors.extend(item["embedding"] for item in embeddings)
+        self._validate_vector_dimensions(vectors)
         return vectors
 
     def embed_query(self, text: str) -> List[float]:
@@ -56,4 +76,5 @@ class ConfigurableDashScopeEmbeddings(_DashScopeEmbeddings):
             input=text,
             **self._common_kwargs("query"),
         )[0]["embedding"]
+        self._validate_vector_dimensions([embedding])
         return embedding
