@@ -1,192 +1,176 @@
-# LangChain RAG 实验课本：面向微服务的 Python 检索问答后端
+# LangChain + Milvus RAG 学习课本
 
-这个仓库当前推荐学习分支是：
+这个仓库当前最适合作为一份教学型实验项目来学习：
+
+- `LangChain` 如何组织 RAG 链路
+- `Milvus` 如何承担向量存储与检索
+- 一篇 PDF 论文如何变成“可检索知识”
+- 一个最小 RAG 项目如何从建库走到问答
+
+这份 README 的目标不是强调部署、微服务或前后端对接，而是把注意力放在：
+
+> 基于 Milvus 的 LangChain RAG 项目，到底是怎么搭起来的。
+
+---
+
+## 1. 这个项目适合拿来学什么
+
+读这个项目时，你应该重点学会这些问题：
+
+- RAG 和“直接问大模型”有什么区别？
+- 为什么 PDF 不能整篇直接塞进向量库？
+- `chunk_size` 和 `chunk_overlap` 为什么会影响检索效果？
+- 什么是 embedding？为什么 Milvus 要关心向量维度？
+- LangChain 在这个项目里负责什么，不负责什么？
+- `langchain-milvus` 和原生 `pymilvus` 的区别是什么？
+- retriever 到底是什么，它和 vector store 是什么关系？
+
+如果你能把这些问题讲清楚，这个项目就不只是“跑通了”，而是真的学到了。
+
+---
+
+## 2. 项目现在的学习主线
+
+当前推荐学习分支是：
 
 `experiment/langchain-milvus-retriever`
 
-这条分支的定位很明确：
+原因不是因为它“绝对更好”，而是因为它更适合作为 LangChain 教学主线：
 
-- 主目标：学习基于 `LangChain` 的 RAG 服务搭建
-- 现实目标：后续作为 `JavaWeb` 主服务的 Python RAG 微服务后端
-- 学习重点：`VectorStore`、`Retriever`、Prompt 链、服务化拆分
+- 用 `langchain-milvus` 连接 Milvus
+- 用 `VectorStore` 抽象组织向量库
+- 用 `Retriever` 抽象组织检索
+- 用 `RunnableMap`、Prompt、LLM 串成完整 RAG 问答链
 
-如果你当前最关心的是：
+如果你把这个分支学懂了，你会更容易理解典型 LangChain 教程中的 RAG 写法。
 
-- 怎么用 LangChain 组织一个 RAG 服务
-- 怎么让 Python 端变成可被 Java 调用的后端
-- 怎么用更“LangChain 标准教程”的方式写 RAG
-
-那么这条分支比 `master` 更适合你。
+而 `master` 分支则更偏底层透明，适合对照着理解 Milvus 本体和排错细节。
 
 ---
 
-## 1. 先明确：这个项目现在在学什么
+## 3. 先建立整体图景
 
-这条实验分支不是为了“最底层最透明”，而是为了练这件事：
-
-> 用 LangChain 组织一个可服务化的 RAG 后端
-
-也就是说，这里的重点不再是：
-
-- 手写每一个 Milvus 原生细节
-
-而是：
-
-- 用 LangChain 的 `VectorStore`
-- 用 LangChain 的 `Retriever`
-- 用 LangChain 的 `Runnable` 组织问答链
-- 让这套逻辑以后能平滑变成 HTTP API，被 JavaWeb 主服务调用
-
-你可以把它想成：
-
-```text
-JavaWeb 主服务
-    -> 调用 Python RAG 服务
-        -> LangChain 负责检索与回答链
-        -> Milvus 负责向量存储
-        -> DashScope 负责 embedding + LLM
-```
-
----
-
-## 2. 为什么这个分支更适合“面向微服务”的学习
-
-这个分支比 `master` 更适合微服务主线学习，主要因为它更贴近 LangChain 典型写法：
-
-- 写入向量库：`vector_store.add_documents(...)`
-- 创建检索器：`vector_store.as_retriever(...)`
-- 执行检索：`retriever.invoke(question)`
-- 组装链路：`RunnableMap | prompt | llm | parser`
-
-这种风格的优点是：
-
-- 代码更短
-- 结构更像教程和生产服务代码
-- 更容易抽成 service 层
-- 更容易后续挂 FastAPI / Flask / gRPC
-- 更容易和 LangChain 其他组件继续拼
-
-如果以后你要给 Java 提供这种接口：
-
-```text
-POST /ingest
-POST /chat
-POST /search
-```
-
-那这条分支的组织方式会更自然。
-
----
-
-## 3. 这条分支学什么，不学什么
-
-### 这条分支特别适合学
-
-- LangChain 风格的 RAG 写法
-- VectorStore / Retriever 的标准使用方式
-- 如何快速组织一个 Python RAG 后端
-- 如何让代码更适合 API 服务化
-- 如何把检索链路和生成链路拆干净
-
-### 这条分支不如 `master` 适合学
-
-- Milvus 最底层 schema 设计
-- 原生 `pymilvus` 的 `insert/search` 细节
-- 每一步原始数据结构到底长什么样
-- 出 bug 时如何从底层一路查到根因
-
-所以更准确的说法是：
-
-- `experiment` 更适合学 LangChain 应用层
-- `master` 更适合学 Milvus 底层和排错
-
----
-
-## 4. 项目全局图景
-
-先记住这条链：
+不要一开始就陷进某个文件。先把整个链路记住：
 
 ```text
 PDF
-  -> PyPDFLoader
+  -> Loader
+  -> Documents
   -> Text Splitter
+  -> Chunks
   -> Embedding
-  -> langchain-milvus VectorStore
+  -> Milvus
   -> Retriever
   -> Prompt
   -> LLM
   -> Answer
 ```
 
-这里最重要的变化是中间这段：
+这就是一个最小 RAG 项目的骨架。
 
-```text
-Milvus Collection
-    被包装成
-LangChain VectorStore
-    再导出成
-Retriever
-```
-
-这正是这条分支的核心学习点。
-
----
-
-## 5. 两阶段理解：建库 vs 问答
-
-和任何 RAG 一样，这个项目还是分两阶段。
+你可以再把它拆成两阶段：
 
 ### 阶段 A：建库
 
-命令：
-
-```bash
-python -m rag_app.app ingest-papers 2310.11511v1.pdf
-```
-
-这一步做的是：
-
-1. 读 PDF
-2. 切 chunk
-3. 生成 embedding
-4. 写入 Milvus
+把论文变成“可检索知识”。
 
 ### 阶段 B：问答
 
-命令：
-
-```bash
-python -m rag_app.app chat
-```
-
-这一步做的是：
-
-1. 把用户问题向量化
-2. 通过 retriever 检索
-3. 把检索结果拼到 prompt
-4. 让 LLM 组织回答
+把用户问题变成 query，去 Milvus 检索，再交给 LLM 作答。
 
 ---
 
-## 6. 模块阅读顺序
+## 4. 为什么这个项目适合学 LangChain
 
-建议你按这个顺序读：
+很多初学者会误以为：
 
-1. `rag_app/app.py`
-2. `rag_app/config.py`
-3. `rag_app/ingestion.py`
-4. `rag_app/milvus_store.py`
-5. `rag_app/chatbot.py`
-6. `rag_app/prompts.py`
-7. `rag_app/dashscope_embeddings.py`
+- LangChain 会自动把 RAG 做对
+- 只要用了 LangChain，高层封装就能解决所有问题
 
-原因：
+这个项目正好能帮你建立更准确的认识。
 
-- 先看入口
+在这里，LangChain 主要负责：
+
+- 文档加载
+- 文本切分
+- prompt 组织
+- retriever 调用
+- runnable 链路拼装
+- LLM 输出解析
+
+但 LangChain 不会自动替你解决：
+
+- chunk 是否切得合理
+- embedding 是否适合当前文档
+- collection 维度是否正确
+- 检索结果是否真的高质量
+- 第三方库兼容性问题
+
+所以更准确的说法是：
+
+> LangChain 是 RAG 的编排层，不是 RAG 正确性的保证器。
+
+---
+
+## 5. 为什么这个项目同时值得学 Milvus
+
+这个项目虽然是 LangChain 主线，但 Milvus 仍然是核心角色。
+
+因为 RAG 的关键不是“把大模型叫起来”，而是：
+
+> 如何把知识存进去，以及如何把相关知识找出来。
+
+Milvus 在这个项目里负责的就是这件事。
+
+你要特别理解这几个概念：
+
+- `collection`
+- `schema`
+- `vector field`
+- `index`
+- `search`
+- 向量维度
+
+其中最重要的一条是：
+
+> collection 一旦按某个维度建好，后续写入的向量长度必须一致。
+
+你之前碰到的 `1024 vs 768` 冲突，就是这条规则的直接体现。
+
+---
+
+## 6. 项目结构怎么读
+
+推荐按这个顺序看：
+
+```text
+rag_app/
+  app.py
+  config.py
+  ingestion.py
+  milvus_store.py
+  chatbot.py
+  prompts.py
+  dashscope_embeddings.py
+```
+
+建议阅读顺序：
+
+1. `app.py`
+2. `config.py`
+3. `ingestion.py`
+4. `milvus_store.py`
+5. `chatbot.py`
+6. `prompts.py`
+7. `dashscope_embeddings.py`
+
+原因是：
+
+- 先从入口建立整体流程
 - 再看配置
-- 再看 ingest
-- 再看 vector store 包装
-- 再看 retriever + llm 问答链
+- 再看建库
+- 再看向量存储
+- 最后看问答链
 
 ---
 
@@ -194,27 +178,28 @@ python -m rag_app.app chat
 
 ### 7.1 `rag_app/app.py`
 
-这是 CLI 入口层。
+这是项目入口。
 
-作用很简单：
+它暴露了两个命令：
 
-- 暴露 `ingest-papers`
-- 暴露 `chat`
-- 调用底层模块
+- `ingest-papers`
+- `chat`
 
-学习重点：
+这里最重要的学习点是：
 
 - CLI 层要薄
-- 核心逻辑不要写在入口里
-- 以后做微服务时，CLI 层会被 API 层替代，但业务层基本能复用
+- 入口只负责接收命令和调用业务模块
+- 具体逻辑应该放在独立文件里
+
+这是一种很值得学的工程习惯。
 
 ---
 
 ### 7.2 `rag_app/config.py`
 
-这里统一管理 `.env` 配置。
+这里负责统一读取 `.env`。
 
-重点看两类配置：
+重点要学会这几类配置：
 
 - 模型配置
   - `TONGYI_MODEL`
@@ -228,69 +213,96 @@ python -m rag_app.app chat
 
 学习重点：
 
-- 向量维度不是“普通参数”，而是 schema 约束
+- 向量维度不是“普通参数”，而是向量库 schema 的一部分
 - collection 名称决定你到底写进哪张表
-- 微服务环境里，配置统一收口非常重要
+- RAG 项目中，配置不一致比代码 bug 更常见
 
 ---
 
 ### 7.3 `rag_app/ingestion.py`
 
-这是 LangChain 风格建库流程。
+这是建库主流程。
 
-它做的事情是：
+它对应这条链：
 
 ```text
 load_documents
   -> split_documents
-  -> vector_store.add_documents
+  -> add_documents
 ```
 
-你需要注意这个分支和 `master` 的关键差异：
+这里最值得重点理解三件事。
 
-- `master`：自己先 embedding，再手动组装行，再原生 `insert`
-- `experiment`：直接把 `Document` 交给 `langchain-milvus`
+#### 第一件：什么是 `Document`
 
-也就是说，在这个分支里，LangChain 帮你做了更多事。
+LangChain 的 `Document` 通常包含：
+
+- `page_content`
+- `metadata`
+
+这意味着它不是“只有文本”，而是“文本 + 来源信息”的组合。
+
+这在 RAG 里非常关键，因为后续回答需要能回溯来源。
+
+#### 第二件：为什么要切 chunk
+
+整篇论文太长，不适合直接做一个整体向量。
+
+原因包括：
+
+- 语义太粗
+- 检索不精确
+- 命中后上下文太大
+
+所以必须切块。
+
+#### 第三件：为什么要 overlap
+
+因为知识点经常跨 chunk 边界。
+
+`chunk_overlap` 的作用，是减少边界切断语义的问题。
 
 ---
 
 ### 7.4 `rag_app/milvus_store.py`
 
-这是这条分支最值得重点看的文件之一。
+这是这个实验分支最重要的文件之一。
 
-它的意义是：
+它的作用是：
 
-> 把 Milvus 连接封装成 LangChain `Milvus` VectorStore
+> 把 Milvus 包装成 LangChain 可直接使用的 `VectorStore`
 
-于是上层代码就可以使用：
+这里你需要理解两个层次：
+
+#### 第一层：Milvus 本体
+
+Milvus 本身关心的是：
+
+- collection
+- schema
+- vector field
+- index
+- search
+
+#### 第二层：LangChain 抽象
+
+LangChain 希望把上面这些底层能力统一成：
 
 - `add_documents()`
 - `similarity_search()`
 - `as_retriever()`
 
-这也是 LangChain 的典型设计思路：
+这就是 `langchain-milvus` 在做的事情：
 
-- 底层是具体数据库
-- 上层统一抽象成 vector store
-
-但这个文件里还保留了少量原生 `pymilvus` 逻辑，为什么？
-
-因为真实世界里你会发现：
-
-- 光靠 LangChain 封装并不总是稳
-- 某些预检查还是得回到底层做
-- 某些兼容性 bug 只能通过底层 bridge 修
-
-这次你实际就踩到了 `langchain-milvus` 的连接 alias 问题。
+> 它没有改变 Milvus 的本质，只是把 Milvus 接成了 LangChain 认识的接口。
 
 ---
 
 ### 7.5 `rag_app/chatbot.py`
 
-这是 LangChain 风格问答主链。
+这是问答链的核心。
 
-这条分支里，最重要的是理解这行：
+最值得关注的是这两行：
 
 ```python
 self.retriever = self.vector_store.as_retriever(
@@ -298,74 +310,61 @@ self.retriever = self.vector_store.as_retriever(
 )
 ```
 
-它的意义是：
-
-- `vector_store` 是“存储 + 检索能力”的统一对象
-- `as_retriever()` 把它转换成“专门负责找证据”的检索器
-
-然后在后面：
+以及：
 
 ```python
 documents = self.retriever.invoke(question)
 ```
 
-这就变成了一个非常标准的 LangChain 心智模型：
+这两行体现了 LangChain RAG 的标准思路：
 
-```text
-question -> retriever -> documents
-documents -> prompt -> llm -> answer
-```
+- `VectorStore` 负责“存 + 查”
+- `Retriever` 负责“根据问题找证据”
+- `LLM` 负责“读证据并回答”
 
-这对服务化很重要，因为你以后会自然拆成：
-
-- 检索服务逻辑
-- 提示词逻辑
-- 生成逻辑
+这是你以后看大多数 LangChain RAG 示例时会反复遇到的结构。
 
 ---
 
 ### 7.6 `rag_app/prompts.py`
 
-这里负责提示词行为约束。
+这里决定模型怎么使用检索上下文。
 
-重点不是“文风”，而是“行为边界”：
+重点不是“文风”，而是“行为约束”：
 
-- 必须基于检索证据
-- 不足时要承认不确定
-- 多子问题要拆开回答
-- 尽量引用来源
+- 必须优先基于检索证据回答
+- 不确定时要承认不知道
+- 不要编造页码、章节号、实验结果
+- 多子问题要分开回答
 
-RAG 项目里，prompt 不只是“润色器”，更像“LLM 的行为协议”。
+在 RAG 里，prompt 更像一份“行为协议”。
 
 ---
 
 ### 7.7 `rag_app/dashscope_embeddings.py`
 
-这层包装解决两个现实问题：
+这个模块的重点是两个现实工程问题：
 
-- embedding 维度控制
-- batch 大小限制
+- embedding 输出维度
+- embedding API 的 batch 限制
 
-这里的学习重点是：
+它提醒你一件很重要的事：
 
-- LangChain 提供的是通用封装
-- 真实项目里常常还要自己包一层适配业务和接口限制
+> LangChain 提供的是通用抽象，但真实项目常常还要自己包一层。
 
 ---
 
-## 8. 最重要的 LangChain 概念：VectorStore 和 Retriever
-
-这条分支最适合学的就是这两个概念。
+## 8. 当前分支最该学的两个概念
 
 ### 8.1 什么是 VectorStore
 
-VectorStore 可以理解成：
+可以把 `VectorStore` 理解成：
 
-> “一个既知道怎么存向量，也知道怎么按相似度取向量的对象”
+> 一个统一抽象，表示“我能存向量，也能按相似度找向量”。
 
-在这个项目里，它背后实际上是 Milvus。
+在这个项目里，底层实现是 Milvus。
 
-但在 LangChain 上层，你不再直接写：
+但上层 LangChain 代码并不直接写：
 
 - `Collection.insert(...)`
 - `Collection.search(...)`
@@ -376,30 +375,25 @@ VectorStore 可以理解成：
 - `similarity_search(...)`
 - `as_retriever(...)`
 
-这就是 LangChain 提供的统一抽象。
+这就是 LangChain 的价值之一：统一接口。
 
 ### 8.2 什么是 Retriever
 
 Retriever 可以理解成：
 
-> “一个专门负责根据问题找证据文档的组件”
+> 一个专门负责“找证据文档”的组件。
 
-它不负责：
+它的职责很单纯：
 
-- 最终回答
-- 语言组织
-- 推理表达
+- 输入：用户问题
+- 输出：相关文档列表
 
-它只负责：
+它不负责最终语言表达。
 
-- 输入问题
-- 输出相关文档
-
-所以 RAG 链里常见结构就是：
+所以典型 RAG 链可以简化成：
 
 ```text
-Retriever 负责找材料
-LLM 负责读材料并作答
+question -> retriever -> documents -> llm -> answer
 ```
 
 ---
@@ -427,11 +421,11 @@ EMBEDDING_MODEL=text-embedding-v4
 EMBEDDING_DIM=1024
 ```
 
-注意：
+注意这些学习重点：
 
-- `EMBEDDING_DIM` 要和 collection schema 一致
-- 如果你想实验不同维度，最好换 collection 名称
-- `MILVUS_DB` 在云上多库场景里也不能忽略
+- `MILVUS_COLLECTION` 决定写到哪张 collection
+- `EMBEDDING_DIM` 必须和 schema 一致
+- 想测试不同维度时，最好换 collection 名称
 
 ---
 
@@ -445,15 +439,22 @@ python -m rag_app.app chat
 
 ---
 
-## 11. 建议你怎么学这条分支
+## 11. 最推荐的学习方式
 
-### 第一遍：只跑通
+### 第一遍：先跑通
 
-- 跑 `ingest-papers`
-- 跑 `chat`
-- 感受一条标准 LangChain RAG 流程
+先跑：
 
-### 第二遍：重点看这三行
+```bash
+python -m rag_app.app ingest-papers 2310.11511v1.pdf
+python -m rag_app.app chat
+```
+
+目标：先建立“一个最小 RAG 项目是能跑起来的”直觉。
+
+### 第二遍：抓主线
+
+重点盯住这几行：
 
 ```python
 vector_store.add_documents(chunks)
@@ -467,67 +468,48 @@ self.retriever = self.vector_store.as_retriever(...)
 documents = self.retriever.invoke(question)
 ```
 
-如果你能真正讲清楚这三行各自代表什么，这条分支的主线就抓住了。
+如果你能讲清楚这三行各代表什么，这条分支的主线就抓住了。
 
-### 第三遍：想象服务化
+### 第三遍：做参数实验
 
-你要开始带着下面这些问题看代码：
+优先改这些：
 
-- 这段逻辑以后应该放在哪个 service 层？
-- 如果 JavaWeb 调 Python，这段逻辑该对应哪个 API？
-- 输入输出 JSON 应该长什么样？
+- `CHUNK_SIZE`
+- `CHUNK_OVERLAP`
+- `TOP_K`
+- `EMBEDDING_DIM`
+- `MILVUS_COLLECTION`
 
-当你带着这个视角看，这个项目就会自动从“脚本”转成“微服务雏形”。
+去观察：
 
----
-
-## 12. 为什么这条分支更适合接 JavaWeb 主服务
-
-因为 Java 通常不会直接嵌 Python 检索逻辑，而是通过 HTTP / RPC 调用它。
-
-所以更合理的架构是：
-
-```text
-JavaWeb 主服务
-    -> 调 Python RAG 服务
-        -> LangChain 负责：
-           - VectorStore
-           - Retriever
-           - Prompt
-           - LLM 调用
-```
-
-从这个目标看，这条分支更适合作为主学习线，因为它更接近未来的服务代码形态。
+- 检索结果是否变好
+- 回答是否更具体
+- 是否更容易丢失上下文
 
 ---
 
-## 13. `langchain-milvus` 的坑：这一章要单独记住
+## 12. `langchain-milvus` 的坑：需要单独记住
 
-这部分非常重要，因为你已经真实踩到了。
+这部分非常重要，因为你已经真实踩过。
 
-### 坑 1：连接别名问题
+### 坑 1：连接 alias 问题
 
-你这次最典型的错误是：
+你实际遇到过的报错是：
 
 ```text
 ConnectionNotExistException: should create connection first.
 ```
 
-这不是简单的“没连 Milvus”，而是更具体的问题：
+这不是简单的“没连上 Milvus”，而是更具体的问题：
 
 - `langchain-milvus` 内部创建 `MilvusClient`
-- `MilvusClient` 用一套连接管理机制
-- 但后面 `utility.has_collection()` 又走 ORM alias 机制
-- 两套机制没有完全衔接好
-- 于是 alias 不存在，直接报错
+- `MilvusClient` 用一套连接机制
+- 后面又走 ORM alias 机制去 `has_collection`
+- 两套机制衔接得不稳定
 
-这个坑说明：
+这就是为什么实验分支里专门补了连接桥接逻辑。
 
-> LangChain 把底层细节藏起来以后，出错时反而更难一眼看出根因
-
-你现在实验分支里之所以能跑，是因为我们专门补了一个 bridge，把 client handler 显式注册回 ORM alias。
-
-### 坑 2：封装层更黑盒
+### 坑 2：高层封装更黑盒
 
 你写的是：
 
@@ -535,24 +517,23 @@ ConnectionNotExistException: should create connection first.
 vector_store.add_documents(chunks)
 ```
 
-但底下实际上发生了很多事：
+但底层其实发生了很多事：
 
 - 提取文本
 - 提取 metadata
 - 调 embedding
-- 建 collection
-- 检查 schema
+- 检查或初始化 collection
 - 插入数据
 - 创建或复用索引
 
-优点是省事。  
-缺点是出错时不透明。
+这带来的特点是：
+
+- 优点：写起来短
+- 缺点：出错时不透明
 
 ### 坑 3：兼容性风险更高
 
-这也是你当初弃用它的核心原因之一。
-
-当你依赖这些层同时工作时：
+这里链路里涉及的层很多：
 
 - `langchain`
 - `langchain-core`
@@ -560,17 +541,19 @@ vector_store.add_documents(chunks)
 - `langchain-milvus`
 - `pymilvus`
 
-只要其中某几层内部接口变化，问题就可能非常怪。
+层一多，兼容性问题就更容易冒出来。
 
 ---
 
-## 14. 两种写法到底差在哪：`langchain-milvus` 包装了什么
+## 13. 代码对照：`langchain-milvus` 到底包装了什么
 
-这一章就是你要求的代码对照。
+这一章专门回答：
+
+> 它到底帮你省掉了哪些代码？
 
 ---
 
-### 14.1 建库写法对比
+### 13.1 建库写法对比
 
 #### LangChain 风格写法
 
@@ -579,14 +562,14 @@ vector_store = get_vector_store(embeddings, settings)
 vector_store.add_documents(chunks)
 ```
 
-这两行背后，`langchain-milvus` 帮你包装了这些事：
+这背后它帮你做了：
 
-- 从 `Document` 中提取 `page_content`
-- 从 `Document` 中提取 `metadata`
+- 从 `Document` 提取 `page_content`
+- 从 `Document` 提取 `metadata`
 - 调用 `embedding.embed_documents(...)`
-- 检查 collection 是否存在
-- 不存在时初始化 collection
-- 把文本和 metadata 组织成写入格式
+- 检查 collection
+- 初始化或复用 collection
+- 组织写入结构
 - 调用 Milvus 插入
 
 #### 原生 `pymilvus` 写法
@@ -610,11 +593,15 @@ collection.insert(rows)
 collection.flush()
 ```
 
-这里你能看到的就是 `langchain-milvus` 包装掉的真实细节。
+也就是说，它包装掉的是：
+
+- 文档到写入结构的转换
+- embedding 调用衔接
+- 插入流程封装
 
 ---
 
-### 14.2 检索写法对比
+### 13.2 检索写法对比
 
 #### LangChain 风格写法
 
@@ -625,10 +612,10 @@ documents = retriever.invoke(question)
 
 它帮你包装了：
 
-- 对问题做 query embedding
-- 调用 Milvus 相似度搜索
-- 解析返回结果
-- 把结果再包装成 LangChain `Document`
+- query embedding
+- Milvus search
+- 返回结果解析
+- 结果转回 `Document`
 
 #### 原生 `pymilvus` 写法
 
@@ -643,7 +630,7 @@ results = collection.search(
 )
 ```
 
-然后你还得自己做：
+然后你还要自己转换：
 
 ```python
 documents = []
@@ -660,61 +647,60 @@ for result in results[0]:
     )
 ```
 
-也就是说，`langchain-milvus` 把“搜索 + 结果转文档”的细活帮你包起来了。
+所以它包装掉的是：
 
----
-
-### 14.3 你真正要记住的一句话
-
-`langchain-milvus` 包装掉的，不是“Milvus 原理”，而是“Milvus 接入细节”。
-
-它帮你省下的是：
-
-- 建表衔接
-- 数据结构转换
-- embedding 调用衔接
-- 搜索结果转 `Document`
+- 搜索执行
+- 搜索结果转文档
 - retriever 抽象
 
-但它没有帮你省下这些本质问题：
+---
 
-- 向量维度要一致
-- collection 要管理好
-- 检索质量仍然取决于 chunk / embedding / top-k
-- 兼容性问题还是可能发生
+### 13.3 你真正要记住的一句话
+
+`langchain-milvus` 包装掉的是“Milvus 接入细节”，不是“RAG 原理”。
+
+它帮你省的是：
+
+- 文档转换
+- 向量写入衔接
+- 检索结果转换
+- retriever 接口
+
+但它没有帮你省掉这些本质问题：
+
+- 向量维度一致性
+- chunk 质量
+- top-k 设置
+- embedding 质量
+- 兼容性问题
 
 ---
 
-## 15. 我对两种方案的建议
+## 14. 我对这个项目当前学习路线的建议
 
-基于你当前目标：
+如果你的当前目标是：
 
-> 第一目的是学习基于 LangChain 的 RAG 微服务搭建，并最终连接到 JavaWeb 主服务
+> 学基于 Milvus 的 LangChain RAG 项目搭建
 
-我的建议是：
+那这条实验分支很适合作为主学习线。
 
-- 主学习线：`experiment/langchain-milvus-retriever`
-- 底层排错参考线：`master`
+建议你这样学：
 
-这会是最实用的组合。
+1. 先跑通
+2. 再理解 `VectorStore` 和 `Retriever`
+3. 再对照 `master` 看底层原理
+4. 最后自己改参数、改 prompt、改检索逻辑
 
-因为你现在最应该先学会的是：
-
-- 怎样把 RAG 逻辑组织成服务
-- 怎样用 LangChain 的抽象加快搭建
-- 怎样设计未来给 Java 用的接口
-
-而不是一上来就把全部底层细节都扛在自己身上。
+这样你既能抓到 LangChain 主线，又不会被封装层困住。
 
 ---
 
-## 16. 下一步最合适学什么
+## 15. 下一步最值得做什么
 
-如果以“要接 JavaWeb 主服务”为目标，接下来最自然的下一步不是继续改 CLI，而是：
+如果你要继续把这个项目当教材来学，下一步最合适的是：
 
-1. 把这条实验分支改成 FastAPI 微服务
-2. 暴露 `/ingest` 和 `/chat` 接口
-3. 定义清晰的请求响应 JSON
-4. 让 Java 端只负责业务编排，Python 端只负责 RAG
+1. 给 README 每一章补“思考题”
+2. 给项目补 `tests/`
+3. 加一个“检索结果可视化输出”，方便观察命中了哪些 chunk
 
-如果你愿意，下一步我就可以直接在这个实验分支上开始搭微服务骨架。
+如果是纯学习目的，我最推荐先做第 `1` 条。
