@@ -52,6 +52,27 @@ class ChatPaperTutor:
     settings: RagSettings
     history: List = field(default_factory=list)
 
+    def _extract_question(self, payload: dict) -> str:
+        """从链路输入中取出用户问题。
+
+        这里单独写成方法，而不是 `lambda x: x["question"]`，是为了让数据流更直观：
+        `RunnableMap` 会把同一份输入同时交给多个子 runnable，这个方法只负责
+        从原始输入里取出 `question` 字段。
+        """
+        return payload["question"]
+
+    def _build_context(self, payload: dict) -> str:
+        """根据用户问题构造可直接送入 prompt 的上下文字符串。
+
+        拆开来看，它做了三步：
+        1. 读取用户问题
+        2. 去 Milvus 检索相关 chunk
+        3. 把 chunk 格式化成 prompt 可消费的证据文本
+        """
+        question = self._extract_question(payload)
+        documents = self._native_search(question)
+        return _format_docs(documents)
+
     def _native_search(self, question: str):
         # 先把问题变成向量，Milvus 搜索时比对的是“query 向量”和“文档向量”。
         query_vector = self.vector_store._embedding_function.embed_query(question)
@@ -107,11 +128,11 @@ class ChatPaperTutor:
         self.chain = (
             RunnableMap(
                 {
-                    # `RunnableMap` 会并行构造 prompt 所需的多个输入槽位。
-                    "question": lambda x: x["question"],
-                    "context": RunnableLambda(
-                        lambda x: _format_docs(self._native_search(x["question"]))
-                    ),
+                    # `RunnableMap` 会把同一份输入拆成多个字段，组装成：
+                    # {"question": ..., "context": ...}
+                    # 然后交给后面的 prompt 模板。
+                    "question": RunnableLambda(self._extract_question),
+                    "context": RunnableLambda(self._build_context),
                 }
             )
             | self.prompt
