@@ -102,11 +102,6 @@ def get_vector_store(embedding, settings: RagSettings) -> Milvus:
     """Get or create a LangChain Milvus vector store."""
     _align_existing_collection_dim(embedding, settings)
     _bridge_langchain_alias(settings)
-    vector_schema = None
-    if settings.embedding_dimensions is not None:
-        # 不再让 `langchain-milvus` 仅靠“第一次 embedding 的返回长度”推断维度，
-        # 而是把配置里的维度显式传进去。这样 `.env` 中写 768，就按 768 建表。
-        vector_schema = {"dim": settings.embedding_dimensions}
     return Milvus(
         embedding_function=embedding,
         collection_name=settings.milvus.collection,
@@ -117,7 +112,6 @@ def get_vector_store(embedding, settings: RagSettings) -> Milvus:
         search_params=DEFAULT_SEARCH_PARAMS,
         auto_id=True,
         enable_dynamic_field=True,
-        vector_schema=vector_schema,
         drop_old=False,
     )
 
