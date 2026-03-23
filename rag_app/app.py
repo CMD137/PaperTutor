@@ -16,7 +16,6 @@ from .chatbot import ChatPaperTutor
 from .config import RagSettings
 from .ingestion import ingest
 
-# Typer 适合这种实验项目：语法直观，自动带 help，能快速搭出 CLI 入口。
 app = typer.Typer(help="Educational paper reading assistant built with LangChain + Milvus")
 
 
@@ -25,7 +24,6 @@ def ingest_papers(
     pdfs: List[Path] = typer.Argument(..., help="One or more PDF files to ingest")
 ):
     """Chunk and store PDFs in Milvus."""
-    # 入口层保持薄，只做参数收集和流程转发。
     settings = RagSettings.from_env()
     count = ingest([str(path) for path in pdfs], settings)
     typer.echo(f"Stored {count} chunks inside collection {settings.milvus.collection}.")
@@ -36,13 +34,19 @@ def chat():
     """Start an interactive teaching session."""
     settings = RagSettings.from_env()
     tutor = ChatPaperTutor(settings)
-    # 这是最简单的 REPL 交互壳，便于你直接观察 RAG 问答效果。
     typer.echo("Paper tutor ready. Type 'exit' to stop.\n")
     while True:
         question = typer.prompt("You")
         if question.strip().lower() in {"exit", "quit"}:
             break
-        answer = tutor.ask(question)
+        answer, timings = tutor.ask_with_timing(question)
+        typer.echo(
+            "\nTimings:\n"
+            f"- retrieval: {timings['retrieval']:.2f}s\n"
+            f"- context_format: {timings['context_format']:.2f}s\n"
+            f"- llm_generation: {timings['llm_generation']:.2f}s\n"
+            f"- total: {timings['total']:.2f}s"
+        )
         typer.echo("\nTutor:\n" + answer + "\n")
 
 

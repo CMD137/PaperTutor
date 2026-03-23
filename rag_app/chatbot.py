@@ -5,8 +5,9 @@
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
-from typing import List
+from typing import Dict, List, Tuple
 
 from langchain_community.chat_models import ChatTongyi
 from langchain_core.output_parsers import StrOutputParser
@@ -82,9 +83,45 @@ class ChatPaperTutor:
             | StrOutputParser()
         )
 
-    def ask(self, question: str) -> str:
-        response = self.chain.invoke({"question": question})
+    def ask_with_timing(self, question: str) -> Tuple[str, Dict[str, float]]:
+        """Return answer together with stage timings.
+
+        这里单独手写了一遍 `ask` 流程，而不是直接依赖整条 runnable 链，
+        是为了把耗时拆到更细的阶段：
+        - retrieval：Retriever 检索
+        - context_format：把检索结果格式化成 prompt 上下文
+        - llm_generation：Prompt -> LLM -> 文本输出
+        - total：总耗时
+        """
+        total_start = time.perf_counter()
+
+        retrieval_start = time.perf_counter()
+        documents = self.retriever.invoke(question)
+        retrieval_elapsed = time.perf_counter() - retrieval_start
+
+        format_start = time.perf_counter()
+        context = _format_docs(documents)
+        format_elapsed = time.perf_counter() - format_start
+
+        generation_start = time.perf_counter()
+        messages = self.prompt.invoke({"question": question, "context": context})
+        llm_result = self.llm.invoke(messages)
+        response = StrOutputParser().invoke(llm_result)
+        generation_elapsed = time.perf_counter() - generation_start
+
+        total_elapsed = time.perf_counter() - total_start
+        timings = {
+            "retrieval": retrieval_elapsed,
+            "context_format": format_elapsed,
+            "llm_generation": generation_elapsed,
+            "total": total_elapsed,
+        }
+
         self.history.append((question, response))
+        return response, timings
+
+    def ask(self, question: str) -> str:
+        response, _ = self.ask_with_timing(question)
         return response
 
     def pretty_history(self) -> str:
